@@ -1,10 +1,10 @@
 import type { Express, Request } from "express";
-import { lilyFormSchema } from "@shared/lily-schema";
-import { lilyStore, reviewing } from "./lilies";
+import { lilyFormSchema } from "../shared/lily-schema.js";
+import { lilyStore, reviewing } from "./lilies.js";
 import {
   apiHeaders, checkFormToken, clientIp, formToken, networkOf, rateLimit, safeEqual,
   sameOrigin, turnstileEnabled, verifyTurnstile, visitorId,
-} from "./security";
+} from "./security.js";
 import { createServer, type Server } from "http";
 
 export async function registerRoutes(app: Express): Promise<Server | null> {

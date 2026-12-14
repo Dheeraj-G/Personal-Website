@@ -1,8 +1,8 @@
 // Vercel serverless function wrapper for Express app
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import express, { type Express } from 'express';
-import { registerRoutes } from '../server/routes';
-import { safeErrors } from '../server/security';
+import { registerRoutes } from '../server/routes.js';
+import { safeErrors } from '../server/security.js';
 
 let app: Express | null = null;
 

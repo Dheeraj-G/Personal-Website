@@ -1,5 +1,5 @@
 import { neon } from "@neondatabase/serverless";
-import { LILY_VISITOR_MAX, type LilyNote } from "@shared/lily-schema";
+import { LILY_VISITOR_MAX, type LilyNote } from "../shared/lily-schema.js";
 
 // Visitors' lilies, stored in Postgres when DATABASE_URL is set (it has to be on
 // Vercel, where memory doesn't survive between requests) and in memory otherwise,
