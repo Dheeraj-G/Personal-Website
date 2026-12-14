@@ -1066,8 +1066,8 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
       const gust = Math.sin(t * .7) * .7 + Math.sin(t * .31 + 1.3) * .3;
       // Drawn like the swaying plants and tree: each point lands on the cell it covers
       // most, and neighbors it partly covers get a dim glyph, so the heron glides
-      // between cells instead of hopping. Its cells are gathered first so it can get a
-      // thin dark outline that keeps it apart from the ripples and plants behind it.
+      // between cells instead of hopping. Its cells are gathered first, then the soft
+      // edges are drawn under the solid body.
       const own = new Map<number, RGB>();
       const edge = new Map<number, [RGB, string]>();
       const softOwn = (x: number, y: number, col: RGB) => {
@@ -1289,13 +1289,6 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
           if (cc >= 0 && cc < cols && hash(cc, r + Math.floor(t * 3)) > .4) fringe(cc, r, mix(BLACK, RIPPLE, .2), '-');
         }
       }
-      own.forEach((col, k) => {
-        const cc = k % cols, r = Math.floor(k / cols);
-        for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nc = cc + ox, nr = r + oy, nk = nr * cols + nc;
-          if (nc >= 0 && nc < cols && nr >= 0 && !own.has(nk) && !edge.has(nk)) solid(nc, nr, BLACK);
-        }
-      });
       edge.forEach(([col, g], k) => { if (!own.has(k)) solid(k % cols, Math.floor(k / cols), col, g); });
       own.forEach((col, k) => solid(k % cols, Math.floor(k / cols), col));
     };
