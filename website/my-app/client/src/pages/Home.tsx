@@ -1,12 +1,13 @@
-import { Fragment, useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { startBlossom } from '@/lib/blossom';
-import { startBridge } from '@/lib/bridge';
+import { startBridge, type BridgeControl, type LilyNote, type PondHover } from '@/lib/bridge';
+import { LilyDialog, LilyTip } from './LilyNotes';
 import './home.css';
 
 const links = [
   {
     label: 'Resume',
-    href: 'https://drive.google.com/file/d/12o64KxAoULOaMXOY-6bmqCq3NjRfLd6q/view?usp=sharing',
+    href: 'https://drive.google.com/file/d/1LleYELYB_C0Wi-9sxv6Tu199lioxdsFO/view?usp=sharing',
   },
   { label: 'LinkedIn', href: 'https://linkedin.com/in/dheeraj-gosula' },
   { label: 'GitHub', href: 'https://github.com/Dheeraj-G' },
@@ -82,11 +83,35 @@ export default function Home() {
 
   const heroTextRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLElement>(null);
+  const pondRef = useRef<BridgeControl | null>(null);
+
+  // Lilies visitors have left, and this visitor's own (if they've left one).
+  const [mine, setMine] = useState<LilyNote | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [tip, setTip] = useState<{ hover: PondHover; x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current || !heroRef.current || !bridgeRef.current || !bridgeCanvasRef.current) return;
     // Lay out the bridge first so the page height is settled before petals are seeded.
-    const stopBridge = startBridge(bridgeRef.current, bridgeCanvasRef.current, heroRef.current, liliesRef.current ?? undefined);
+    const stopBridge = startBridge(bridgeRef.current, bridgeCanvasRef.current, heroRef.current, liliesRef.current ?? undefined, {
+      onHover: (hover, x, y) => setTip(hover ? { hover, x, y } : null),
+      onHeronClick: () => setDialogOpen(true),
+    });
+    pondRef.current = stopBridge;
+    let cancelled = false;
+    fetch('/api/lilies', { credentials: 'same-origin' })
+      .then(r => r.ok ? r.json() : null)
+      .then((data: { lilies: LilyNote[]; mine: LilyNote | null; full?: boolean } | null) => {
+        if (cancelled || !data) return;
+        setMine(data.mine);
+        // Once the pond is full, only visitors who left a lily can click the heron
+        // (to see theirs); for everyone else the option to add one is gone.
+        stopBridge.setHeronOpen(!data.full || !!data.mine);
+        // Your own lily is always on the pond; everyone else's take turns.
+        const others = data.lilies.filter(l => l.id !== data.mine?.id);
+        stopBridge.setNotes(data.mine ? [data.mine, ...others] : others);
+      })
+      .catch(() => {});
     // Pull the content up so About starts to come into view just as the hero's
     // name and links scroll out of the top of the window.
     const alignContent = () => {
@@ -103,6 +128,8 @@ export default function Home() {
     addEventListener('resize', alignContent);
     const stopBlossom = startBlossom(canvasRef.current, petalsRef.current ?? undefined);
     return () => {
+      cancelled = true;
+      pondRef.current = null;
       removeEventListener('resize', alignContent);
       stopBlossom();
       stopBridge();
@@ -136,12 +163,7 @@ export default function Home() {
 
       <main ref={contentRef} className="blossom-content">
         <section id="about">
-          <h2>About</h2>
-          <p>
-            Computer Science &amp; Engineering at The Ohio State University. Through sketching,
-            reading, rock climbing and software, I found a passion for using creativity to drive
-            meaningful change.
-          </p>
+          <p>I'm a Software Engineer that likes art. I believe creativity can drive meaningful change.</p>
         </section>
 
         <section id="experience">
@@ -178,7 +200,20 @@ export default function Home() {
             ))}
           </ul>
         </section>
+        <footer className="blossom-credit">
+          Inspiration from{' '}
+          <a href="https://rjackman.com" target="_blank" rel="noopener noreferrer">rjackman.com</a>
+        </footer>
       </main>
+
+      {tip && <LilyTip hover={tip.hover} x={tip.x} y={tip.y} ownLily={!!mine} />}
+      {dialogOpen && (
+        <LilyDialog
+          mine={mine}
+          onClose={() => setDialogOpen(false)}
+          onPlanted={(lily) => { setMine(lily); pondRef.current?.plantNote(lily); }}
+        />
+      )}
     </div>
   );
 }

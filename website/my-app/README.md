@@ -1,46 +1,25 @@
-# Personal Portfolio Website
+# Personal website
 
-This is a modern portfolio website built with Vite, React, and Express, deployed on Vercel.
+A pixel-art cherry blossom pond, built with Vite, React and Express and deployed on Vercel.
+Visitors can click the heron to leave a lily with a piece of advice.
 
 ## Structure
 
-- `client/` - React frontend application
-- `server/` - Express backend server
-- `api/` - Vercel serverless function wrapper
-- `shared/` - Shared TypeScript schemas
+- `client/` — the page (React). The scene is drawn in `client/src/lib/bridge.ts` and `blossom.ts`.
+- `server/` — the API: lilies (`lilies.ts`), security (`security.ts`), routes, and the local dev server.
+- `api/` — the Vercel serverless entry point that wraps the server.
+- `shared/` — the lily form rules, shared by the page and the server.
 
-## Environment Variables
-
-For the contact form to work, you need to set these environment variables in your Vercel project settings:
-
-- `RESEND_API_KEY` - Your Resend API key
-- `RESEND_FROM_EMAIL` - The email address to send from (must be verified in Resend)
-
-## Local Development
+## Local development
 
 ```bash
 npm install
 npm run dev
 ```
 
-## Build
+The site runs at http://localhost:5000. Without `DATABASE_URL`, lilies are kept in memory and
+reset when the server restarts.
 
-```bash
-npm run build
-```
+## Settings
 
-## Deployment
-
-This project is configured for Vercel deployment. The `vercel.json` file handles:
-- Building the frontend with Vite
-- Setting up the Express server as a serverless function
-- Routing API requests to `/api`
-- Serving static files from `dist/public`
-
-## Features
-
-- Modern, responsive design
-- Contact form with email sending via Resend
-- Personal photo and resume link
-- Social media links (GitHub, LinkedIn, Email)
-
+See `.env.example`. On Vercel, `DATABASE_URL` and `POND_SECRET` are required.

@@ -63,7 +63,7 @@ const PAD_L: RGB = [96, 134, 86];
 // Flower palettes (highlight, body, base blush, shadow), echoing the painting's
 // mix of white, pink and pale yellow lilies.
 type LilyPalette = { H: RGB; L: RGB; P: RGB; D: RGB };
-const LILY_PALETTES: LilyPalette[] = [
+export const LILY_PALETTES: LilyPalette[] = [
   { H: [252, 248, 246], L: [238, 230, 232], P: [214, 186, 198], D: [140, 128, 136] }, // white
   { H: [252, 240, 244], L: [240, 212, 224], P: [222, 140, 172], D: [150, 98, 122] },  // blush pink
   { H: [250, 224, 234], L: [232, 170, 196], P: [200, 98, 140], D: [128, 64, 96] },    // deep pink
@@ -94,7 +94,7 @@ const HERON_EYE: RGB = [240, 214, 110];
 const HERON_LEG: RGB = [150, 134, 88];
 const HERON_LEG_D: RGB = [104, 92, 62];
 // Pixel-art flowers sitting on the pads (bottom row rests on the pad).
-const LILY_SPRITES: string[][] = [
+export const LILY_SPRITES: string[][] = [
   [ // open crown
     '..1.1..',
     '.12121.',
@@ -130,13 +130,82 @@ type Lily = {
   // Lilies drifting out from under the bridge start in its shadow and brighten
   // as they come out; this is the y they started at (or -1 if they came in from a side).
   emerge: number;
+  // A lily left by a visitor carries their note; `born` (ms) fades in a newly planted one.
+  note?: LilyNote;
+  born?: number;
 };
+
+export type LilyNote = { id: number; name: string; note: string; sprite: number; palette: number; createdAt: string };
+// The page reacts to the pond: hovering the heron or a visitor's lily, and clicking the heron.
+export type PondHover = { kind: 'heron' } | { kind: 'note'; note: LilyNote };
+export type BridgeHooks = {
+  onHover?: (hover: PondHover | null, x: number, y: number, pinned: boolean) => void;
+  onHeronClick?: () => void;
+};
+export type BridgeControl = (() => void) & {
+  // Visitors' lilies to float on the pond (the viewer's own first, if they have one).
+  setNotes: (notes: LilyNote[]) => void;
+  // The heron sets a newly left lily on the water in front of it.
+  plantNote: (note: LilyNote) => void;
+  // Whether the heron can be clicked (off once the pond is full, for visitors
+  // who haven't left a lily).
+  setHeronOpen: (open: boolean) => void;
+};
+
+// Sprite and palette are packed into a lily's seed the same way drawLily reads them.
+const noteSeed = (n: LilyNote) => n.sprite + n.palette * LILY_SPRITES.length + LILY_SPRITES.length * LILY_PALETTES.length * (Math.abs(n.id) % 40);
+
+// The pond's starting lilies, each with a piece of advice. Negative ids keep them
+// apart from visitors' lilies, which come from the database.
+const advice = (id: number, note: string, sprite: number, palette: number): LilyNote =>
+  ({ id, name: '', note, sprite, palette, createdAt: '' });
+export const DEFAULT_LILIES: LilyNote[] = [
+  advice(-1, 'Everything worth doing is hard.', 0, 0),
+  advice(-2, 'This too shall pass.', 1, 1),
+  advice(-3, "What you're not changing you're choosing.", 2, 4),
+  advice(-4, 'Everyone is willing to help you.', 3, 3),
+  advice(-5, 'The best time to jump is when you are most scared.', 1, 2),
+]
+
+// A still picture of a lily, for choosing one: the pad and flower on the cell grid.
+export function drawLilyPreview(cv: HTMLCanvasElement, sprite: number, palette: number, cell = 8) {
+  const g = cv.getContext('2d');
+  if (!g) return;
+  const cols = 15, rows = 10, d = devicePixelRatio || 1;
+  cv.width = cols * cell * d; cv.height = rows * cell * d;
+  cv.style.width = `${cols * cell}px`; cv.style.height = `${rows * cell}px`;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  g.clearRect(0, 0, cols * cell, rows * cell);
+  const cells = new Map<number, RGB>();
+  const cx = cols / 2, cy = 7, R = 6.6, ry = 2.6;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const dx = (c + .5 - cx) / R, dy = (r + .5 - cy) / ry, dd = Math.hypot(dx, dy);
+    if (dd > 1) continue;
+    const a = Math.atan2(dy, dx) - .6;
+    if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < .32 && dd > .2) continue;
+    let col = mix(PAD, PAD_L, clamp(dx * .35 - dy * .45 + .15, 0, 1) * .8);
+    col = mix(col, PAD_D, clamp(dy * .5, 0, .5));
+    cells.set(r * cols + c, col);
+  }
+  const sp = LILY_SPRITES[sprite % LILY_SPRITES.length], pal = LILY_PALETTES[palette % LILY_PALETTES.length];
+  const shades: Record<string, RGB> = { '1': pal.H, '2': pal.L, '3': mix(pal.L, pal.P, .45), '4': pal.P, '5': pal.D };
+  const h = sp.length, w = sp[0].length, x0 = Math.round(cx - w / 2), y0 = 7 - h;
+  sp.forEach((line, j) => line.split('').forEach((ch, i) => {
+    if (ch === '.') return;
+    const side = (i - (w - 1) / 2) / w, col = shades[ch];
+    cells.set((y0 + j) * cols + x0 + i, side > 0 ? mix(col, pal.H, side * .5) : mix(col, pal.D, -side * .35));
+  }));
+  cells.forEach(([r, gg, b], k) => {
+    g.fillStyle = `rgb(${r | 0},${gg | 0},${b | 0})`;
+    g.fillRect((k % cols) * cell + .5, Math.floor(k / cols) * cell + .5, cell - 1, cell - 1);
+  });
+}
 
 type Reed = { x: number; y: number; h: number; lean: number; curve: number; ph: number; tall: boolean; front?: boolean };
 
 // `lilyCv` is an optional fixed, viewport-sized canvas for the lilies that drift
 // further down the page than the bridge canvas reaches.
-export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTMLElement, lilyCv?: HTMLCanvasElement): () => void {
+export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTMLElement, lilyCv?: HTMLCanvasElement, hooks: BridgeHooks = {}): BridgeControl {
   const ctx = cv.getContext('2d')!;
   const octx = lilyCv ? lilyCv.getContext('2d') : null;
   let VW = 0, VH = 0;
@@ -507,8 +576,10 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
   const draw = (t: number) => {
     ctx.clearRect(0, 0, W, Hc);
     const cells = new Map<number, Cell>();
-    // The water's ripples and reflection fade out by the bottom of the "About" heading.
-    const waterEnd = aboutEnd > waterTop + CELL * 10 ? Math.min(Hc, aboutEnd) : Hc;
+    // The water's ripples and reflection fade out before the About line, leaving a
+    // clear black margin above it.
+    const aboutClear = aboutTop - ABOUT_PAD;
+    const waterEnd = aboutClear > waterTop + CELL * 10 ? Math.min(Hc, aboutClear) : Hc;
     const span = waterEnd - waterTop;
 
     // Faint, wobbling reflection of the bridge, broken up by the water.
@@ -628,39 +699,35 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
 
   // ---- Water lilies ----
   // Positions are in the bridge canvas's coordinates, extended down the page.
-  // New lilies never pop in: they drift in from past the left or right edge of the
-  // page, or out of the shadow under the bridge.
+  // The pond holds exactly one lily per note: the starting advice plus one for each
+  // visitor who has left one. Nothing new appears on its own. A lily that drifts off
+  // the bottom of the page comes back out from under the bridge, and one that drifts
+  // off a side comes back in from the other side, so the same lilies keep circling.
   let lilies: Lily[] = [];
-  let spawnWait = 0;
+  let notes: LilyNote[] = [...DEFAULT_LILIES];
   const pageBottom = () => document.documentElement.scrollHeight - (wrap.getBoundingClientRect().top + scrollY);
-  const lilyTarget = () => Math.round(clamp((pageBottom() - waterTop) * W / 320000, 4, 13));
   const lilyR = (l: Lily) => l.R * (1 + clamp((l.y - waterTop) / 700, 0, 1) * .5);
-  const newLily = (x: number, y: number, vx: number, vy: number, emerge: number): Lily => ({
-    x, y, vx, vy, emerge,
-    R: CELL * (3.4 + Math.random() * 2),
+  const drift = () => (Math.random() < .5 ? -1 : 1) * (6 + Math.random() * 12);
+  const lilyFor = (n: LilyNote, x: number, y: number, vx: number, vy: number, emerge: number): Lily => ({
+    x, y, vx, vy, emerge, note: n, seed: noteSeed(n),
+    // Each note always gets the same size of pad.
+    R: CELL * (3.4 + ((Math.abs(n.id) * 7919) % 100) / 50),
     notch: Math.random() * 6.28,
     spin: (Math.random() - .5) * .06,
     flower: true,
-    seed: Math.floor(Math.random() * 1000),
   });
-  const spawnLily = () => {
-    const bottom = pageBottom();
-    if (Math.random() < .5) {
-      // Out from under the arch, drifting toward the viewer.
-      lilies.push(newLily(archCx + (Math.random() - .5) * W * .4, waterTop + CELL, (Math.random() - .5) * 14, 22 + Math.random() * 10, waterTop + CELL));
-    } else {
-      const fromLeft = Math.random() < .5, y = waterTop + 60 + Math.random() * Math.max(0, bottom - waterTop - 120);
-      lilies.push(newLily(fromLeft ? -CELL * 10 : W + CELL * 10, y, (fromLeft ? 1 : -1) * (14 + Math.random() * 14), 4 + Math.random() * 4, -1));
-    }
+  // Anywhere on the water below the bridge.
+  const anywhere = (n: LilyNote) => {
+    const y = waterTop + 60 + Math.random() * Math.max(0, pageBottom() - waterTop - 120);
+    return lilyFor(n, Math.random() * W, y, drift(), 4 + Math.random() * 4, -1);
   };
-  const seedLilies = () => {
-    // The starting set is placed below the first screen, so none appear out of nowhere.
-    const bottom = pageBottom(), n = lilyTarget();
-    lilies = [];
-    for (let i = 0; i < n; i++) {
-      const y = waterTop + 60 + Math.random() * Math.max(0, bottom - waterTop - 120);
-      lilies.push(newLily(Math.random() * W, y, (Math.random() < .5 ? -1 : 1) * (10 + Math.random() * 16), 4 + Math.random() * 4, -1));
-    }
+  const seedLilies = () => { lilies = notes.map(anywhere); };
+  // Back to the top: out of the shadow under the arch, drifting toward the viewer.
+  const backToTop = (l: Lily) => {
+    l.x = archCx + (Math.random() - .5) * W * .4;
+    l.y = l.emerge = waterTop + CELL;
+    l.vx = (Math.random() - .5) * 14;
+    l.vy = 22 + Math.random() * 10;
   };
 
   const updateLilies = (dt: number, t: number) => {
@@ -679,15 +746,12 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
       const push = (min - d) * .5 * Math.min(1, dt * 2), ux = dx / d, uy = dy / d * .42;
       a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push;
     }
-    lilies = lilies.filter(l => {
+    for (const l of lilies) {
       const R = lilyR(l);
-      if (l.y > bottom + R * 2) return false;
-      if (l.x < -CELL * 14 && l.vx < 0) return false;
-      if (l.x > W + CELL * 14 && l.vx > 0) return false;
-      return true;
-    });
-    spawnWait -= dt;
-    if (spawnWait <= 0 && lilies.length < lilyTarget()) { spawnLily(); spawnWait = 3 + Math.random() * 4; }
+      if (l.y > bottom + R * 2) backToTop(l);
+      else if (l.x < -CELL * 14 && l.vx < 0) l.x = W + CELL * 12;
+      else if (l.x > W + CELL * 14 && l.vx > 0) l.x = -CELL * 12;
+    }
   };
 
   // ---- The heron ----
@@ -839,7 +903,7 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
   const SUB = [[-.25, -.25], [.25, -.25], [-.25, .25], [.25, .25]];
   const drawLily = (l: Lily, put: (c: number, r: number, color: RGB, glyph?: string) => void) => {
     const R = lilyR(l), ry = R * .42;
-    const bright = l.emerge < 0 ? 1 : clamp((l.y - l.emerge) / 70, 0, 1);
+    const bright = (l.emerge < 0 ? 1 : clamp((l.y - l.emerge) / 70, 0, 1)) * (l.born ? clamp((performance.now() - l.born) / 1400, 0, 1) : 1);
     if (bright <= 0) return;
 
     // Pad: an ellipse with a notch, lit from the upper right.
@@ -917,16 +981,21 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
   // Lilies (and their ripples) darken around and behind the page's text so they
   // don't compete with it. Text boxes are kept in this canvas's coordinates.
   let textBoxes: { l: number; t: number; r: number; b: number }[] = [];
-  let aboutEnd = 0, aboutTop = 0;
+  let aboutTop = 0;
+  let aboutBox: { l: number; t: number; r: number; b: number } | null = null;
   const TEXT_PAD = CELL * 10;
+  // Around the About line the water is completely black for this margin, then
+  // eases back.
+  const ABOUT_PAD = CELL * 8;
   const refreshText = () => {
     const top = wrap.getBoundingClientRect().top;
-    const about = document.querySelector('#about h2');
+    const about = document.querySelector('#about p');
     if (about) {
       const range = document.createRange();
       range.selectNodeContents(about);
       const box = range.getBoundingClientRect();
-      aboutEnd = box.bottom - top; aboutTop = box.top - top;
+      aboutTop = box.top - top;
+      aboutBox = { l: box.left, t: box.top - top, r: box.right, b: box.bottom - top };
     }
     textBoxes = Array.from(document.querySelectorAll('.blossom-content h2, .blossom-content h3, .blossom-content p, .blossom-content .blossom-meta'))
       .map(el => {
@@ -951,7 +1020,13 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
     // Stay fully dark for a little margin around the text before easing back.
     const k = clamp((d - CELL * 2) / TEXT_PAD, 0, 1), s = k * k * (3 - 2 * k);
     // Behind text a lily keeps 18% of its brightness, easing back to full nearby.
-    return .18 + .82 * s;
+    let f = .18 + .82 * s;
+    if (aboutBox) {
+      const dx = Math.max(aboutBox.l - x, 0, x - aboutBox.r), dy = Math.max(aboutBox.t - y, 0, y - aboutBox.b);
+      const k2 = clamp((Math.hypot(dx, dy) - ABOUT_PAD) / TEXT_PAD, 0, 1);
+      f = Math.min(f, k2 * k2 * (3 - 2 * k2));
+    }
+    return f;
   };
   const dimmed = (c: number, r: number, color: RGB): RGB => {
     const f = textDim(c, r);
@@ -1295,7 +1370,10 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
     };
     const bundles: [number, number][] = [];
     {
-      const y0 = Math.max(waterTop + CELL * 30, aboutTop + CELL * 12), y1 = pageBottom() - CELL * 8;
+      // The first bundle stands clear of the black margin around the About line
+      // (a bundle reaches about 17 cells up from its base).
+      const aboutClearBelow = aboutBox ? aboutBox.b + ABOUT_PAD + TEXT_PAD * .5 + CELL * 17 : aboutTop + CELL * 12;
+      const y0 = Math.max(waterTop + CELL * 30, aboutClearBelow), y1 = pageBottom() - CELL * 8;
       if (y1 > y0) for (let i = 0; i < 5; i++) {
         const y = y0 + (y1 - y0) * i / 4, left = i % 2 === 0;
         // The empty margin beside the text at this height.
@@ -1380,6 +1458,98 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
   // Text can shift after load (fonts, the content being pulled up), so re-measure now and then.
   const textTimer = setInterval(refreshText, 500);
 
+  // ---- Pointing at the pond ----
+  // The canvases ignore the pointer (so the text stays selectable), so the pond
+  // hit-tests the pointer itself: the heron, and lilies that carry a visitor's note.
+  // Pointing right at the text doesn't count, and neither do links or buttons.
+  const pondAt = (cx: number, cy: number, target: EventTarget | null): PondHover | null => {
+    if (target instanceof Element && target.closest('a, button, input, textarea, select, label, .lily-dialog, .lily-tip')) return null;
+    const top = wrap.getBoundingClientRect().top, x = cx, y = cy - top;
+    // Right on top of the words the pointer is for reading, not the pond.
+    if (textDim(Math.floor(x / CELL), Math.floor(y / CELL)) < .2) return null;
+    if (heron.ready && heronOpen) {
+      const u = CELL * 2.4, bodyY = heron.y - heron.alt;
+      if (Math.abs(x - heron.x) < u * 5.5 && y > bodyY - u * 16 && y < heron.y + u * .8) return { kind: 'heron' };
+    }
+    let best: Lily | null = null, bestD = Infinity;
+    for (const l of lilies) {
+      if (!l.note) continue;
+      const R = lilyR(l), ry = R * .42;
+      const dx = (x - l.x) / R, dy = (y - (l.y - ry * .6)) / (ry * 2.2);
+      const d = Math.hypot(dx, dy);
+      if (d < 1.1 && d < bestD) { best = l; bestD = d; }
+    }
+    return best ? { kind: 'note', note: best.note! } : null;
+  };
+  let heronOpen = true;
+  const setHeronOpen = (open: boolean) => { heronOpen = open; };
+  let pointer: { x: number; y: number; target: EventTarget | null } | null = null;
+  let hovered: PondHover | null = null, pinned = false;
+  const sameHover = (a: PondHover | null, b: PondHover | null) =>
+    a?.kind === b?.kind && (a?.kind !== 'note' || (b?.kind === 'note' && a.note.id === b.note.id));
+  const updateHover = () => {
+    if (!pointer || pinned) return;
+    const h = pondAt(pointer.x, pointer.y, pointer.target);
+    document.body.style.cursor = h ? 'pointer' : '';
+    if (!sameHover(h, hovered) || h) hooks.onHover?.(h, pointer.x, pointer.y, false);
+    hovered = h;
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (e.pointerType === 'touch') return;
+    pointer = { x: e.clientX, y: e.clientY, target: e.target };
+    if (pinned) { pinned = false; }
+    updateHover();
+  };
+  const onPointerLeave = () => {
+    pointer = null;
+    if (hovered && !pinned) { hovered = null; document.body.style.cursor = ''; hooks.onHover?.(null, 0, 0, false); }
+  };
+  const onClick = (e: MouseEvent) => {
+    if (e.target instanceof Element && e.target.closest('.lily-dialog')) return;
+    const h = pondAt(e.clientX, e.clientY, e.target);
+    if (h?.kind === 'heron') { pinned = false; hooks.onHover?.(null, 0, 0, false); hooks.onHeronClick?.(); return; }
+    // A tap on a lily pins its note open (there's no hover on a touch screen);
+    // a tap anywhere else closes it.
+    if (h) { pinned = true; hovered = h; hooks.onHover?.(h, e.clientX, e.clientY, true); return; }
+    if (pinned || hovered) { pinned = false; hovered = null; hooks.onHover?.(null, 0, 0, false); }
+  };
+  addEventListener('pointermove', onPointerMove, { passive: true });
+  document.documentElement.addEventListener('pointerleave', onPointerLeave);
+  addEventListener('click', onClick);
+  // The pond moves under a still pointer too.
+  const hoverTimer = setInterval(updateHover, 120);
+
+  // Visitors' lilies join the starting ones: one lily each, placed anywhere on the
+  // water the first time they're seen. Lilies already on the pond stay where they are.
+  const setNotes = (list: LilyNote[]) => {
+    const seen = new Set<number>();
+    notes = [...DEFAULT_LILIES, ...list].filter(n => !seen.has(n.id) && !!seen.add(n.id));
+    const onPond = new Map(lilies.map(l => [l.note!.id, l]));
+    lilies = notes.map(n => onPond.get(n.id) ?? anywhere(n));
+  };
+  const plantNote = (n: LilyNote) => {
+    notes = [...notes.filter(o => o.id !== n.id), n];
+    lilies = lilies.filter(l => l.note?.id !== n.id);
+    const u = CELL * 2.4, top = wrap.getBoundingClientRect().top;
+    // Set down in front of the heron if it's on screen; otherwise somewhere the
+    // visitor can see it, beside the text.
+    const heronVisible = heron.y > -top + CELL * 20 && heron.y < innerHeight - top - CELL * 4;
+    let x = clamp(heron.x + heron.dir * u * 7, CELL * 8, W - CELL * 8), y = heron.y + CELL * 2;
+    if (!heronVisible) {
+      let textL = W * .2;
+      for (const b of textBoxes) textL = Math.min(textL, b.l);
+      x = clamp(textL / 2, CELL * 8, W - CELL * 8);
+      y = -top + innerHeight * .6;
+    }
+    const l = lilyFor(n, x, y, heron.dir * 8, 4, -1);
+    l.born = performance.now();
+    lilies.push(l);
+    // The heron lowers its head as if setting the lily down, and the water rings.
+    if (heron.state !== 'fly') { heron.state = 'forage'; heron.timer = 2.2; }
+    heronRing(x, y, 2.4, 3.6);
+    heronRing(x, y, 1.4, 2.8);
+  };
+
   let raf = 0, last = 0, lastDraw = 0;
   const tick = (ms: number) => {
     raf = requestAnimationFrame(tick);
@@ -1400,11 +1570,17 @@ export function startBridge(wrap: HTMLElement, cv: HTMLCanvasElement, hero: HTML
   };
   if (!reduce) raf = requestAnimationFrame(tick);
 
-  return () => {
+  const stop = () => {
     cancelAnimationFrame(raf);
     clearTimeout(rt);
     clearInterval(textTimer);
+    clearInterval(hoverTimer);
     removeEventListener('resize', onResize);
     removeEventListener('scroll', onScroll);
+    removeEventListener('pointermove', onPointerMove);
+    document.documentElement.removeEventListener('pointerleave', onPointerLeave);
+    removeEventListener('click', onClick);
+    document.body.style.cursor = '';
   };
+  return Object.assign(stop, { setNotes, plantNote, setHeronOpen });
 }

@@ -1,81 +1,135 @@
-import type { Express } from "express";
+import type { Express, Request } from "express";
+import { lilyFormSchema } from "@shared/lily-schema";
+import { lilyStore, reviewing } from "./lilies";
+import {
+  apiHeaders, checkFormToken, clientIp, formToken, networkOf, rateLimit, safeEqual,
+  sameOrigin, turnstileEnabled, verifyTurnstile, visitorId,
+} from "./security";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
-import { Resend } from "resend";
-import { contactFormSchema, type ContactFormData } from "@shared/contact-schema";
-import { EmailTemplate } from "./email-template";
-import React from "react";
-
-// Lazy initialization of Resend - only create when needed
-function getResend() {
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    return null;
-  }
-  return new Resend(apiKey);
-}
 
 export async function registerRoutes(app: Express): Promise<Server | null> {
-  // put application routes here
-  // prefix all routes with /api
+  // Every API response gets strict headers, and anything that changes data must be
+  // JSON from this site's own pages.
+  app.disable("x-powered-by");
+  app.use("/api", apiHeaders, sameOrigin);
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // ---- Lilies left in the pond by visitors ----
+  // Who a visitor is comes from a signed, HttpOnly cookie the server issues (see
+  // security.ts), so it survives refreshes and can't be made up or edited by hand.
 
-  // Contact form submission route
-  app.post("/api/contact", async (req, res) => {
+  // Everyone's lilies, newest first, plus this visitor's own lily if they have one.
+  app.get("/api/lilies", rateLimit("lily-read", 120, 60 * 1000), async (req, res) => {
     try {
-      console.log("Contact form submission received");
-      const formData = contactFormSchema.parse(req.body);
-      console.log("Form data validated:", { email: formData.email, firstName: formData.firstName });
-      
-      const resend = getResend();
-      if (!resend) {
-        console.warn("Resend API key not configured. Email not sent.");
-        // In development, return success even without API key for testing
-        if (process.env.NODE_ENV === "development") {
-          console.log("Development mode: Simulating successful email send");
-          return res.json({ success: true, message: "Email would be sent in production" });
-        }
-        return res.status(500).json({ success: false, error: "Email service not configured" });
-      }
-      
-      // Create HTML email content directly (more reliable in serverless environments)
-      const htmlContent = `
-        <div style="font-family: Arial, sans-serif; padding: 20px;">
-          <h2 style="color: #333;">New Contact Form Submission</h2>
-          <p><strong>From:</strong> ${formData.firstName} ${formData.lastName}</p>
-          <p><strong>Email:</strong> ${formData.email}</p>
-          <hr style="border: 1px solid #eee; margin: 20px 0;">
-          <p><strong>Message:</strong></p>
-          <p style="white-space: pre-wrap; background: #f5f5f5; padding: 15px; border-radius: 5px;">${formData.message}</p>
-        </div>
-      `;
-      
-      console.log("Sending email via Resend...");
-      const { error, data } = await resend.emails.send({
-        from: `${formData.firstName} ${formData.lastName} <${process.env.RESEND_FROM_EMAIL || "onboarding@resend.dev"}>`,
-        to: "gosuladheeraj@gmail.com",
-        subject: "Email Form Submission",
-        html: htmlContent,
-      });
-
-      if (error) {
-        console.error("Resend error:", error);
-        return res.status(500).json({ success: false, error: "Failed to send email" });
-      }
-
-      console.log("Email sent successfully:", data);
-      return res.json({ success: true });
+      const visitor = visitorId(req, res, true)!;
+      const store = lilyStore();
+      const [lilies, mine, full] = await Promise.all([store.list(300), store.mine(visitor), store.full()]);
+      return res.json({ success: true, lilies, mine, full });
     } catch (error) {
-      console.error("Contact form error:", error);
-      console.error("Error stack:", error instanceof Error ? error.stack : 'No stack trace');
-      if (error instanceof Error) {
-        return res.status(400).json({ success: false, error: error.message });
-      }
-      return res.status(500).json({ success: false, error: "Internal server error" });
+      console.error("Lily list error:", error);
+      return res.status(500).json({ success: false, error: "Couldn't load the pond" });
     }
   });
+
+  // Opening the form: a short-lived token tied to this visitor, and the bot-check
+  // key if one is configured.
+  app.get("/api/lilies/form", rateLimit("lily-form", 30, 10 * 60 * 1000), (req, res) => {
+    const visitor = visitorId(req, res, true)!;
+    return res.json({
+      success: true,
+      formToken: formToken(visitor),
+      turnstileSiteKey: turnstileEnabled() ? process.env.TURNSTILE_SITE_KEY || null : null,
+      reviewed: reviewing(),
+    });
+  });
+
+  app.post("/api/lilies", rateLimit("lily-add", 8, 10 * 60 * 1000), async (req, res) => {
+    const visitor = visitorId(req, res, false);
+    if (!visitor) return res.status(400).json({ success: false, error: "Please reload the page and try again." });
+
+    const parsed = lilyFormSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, error: parsed.error.issues[0]?.message || "Invalid lily" });
+    }
+    const form = parsed.data;
+    // Filled-in hidden field: a bot. Answer as if it worked and keep nothing.
+    if (form.website) return res.status(201).json({ success: true, lily: null });
+    const tokenError = checkFormToken(visitor, form.formToken);
+    if (tokenError) return res.status(400).json({ success: false, error: tokenError });
+    if (!(await verifyTurnstile(form.turnstile, clientIp(req)))) {
+      return res.status(400).json({ success: false, error: "Please complete the check and try again." });
+    }
+
+    try {
+      const result = await lilyStore().add({
+        visitor, network: networkOf(req), note: form.note, sprite: form.sprite, palette: form.palette,
+      });
+      if (result.ok) return res.status(201).json({ success: true, lily: result.lily, reviewed: reviewing() });
+      if (result.reason === "exists") {
+        return res.status(409).json({ success: false, error: "You've already left a lily in the pond.", lily: result.lily });
+      }
+      if (result.reason === "full") {
+        return res.status(403).json({ success: false, error: "The pond is full, so no more lilies can be added." });
+      }
+      if (result.reason === "busy") {
+        return res.status(503).json({ success: false, error: "The pond is busy right now. Please try again later." });
+      }
+      return res.status(429).json({ success: false, error: "Too many lilies have come from your network already." });
+    } catch (error) {
+      console.error("Lily add error:", error);
+      return res.status(500).json({ success: false, error: "Couldn't save your lily" });
+    }
+  });
+
+  // ---- Moderation ----
+  // Requires LILY_ADMIN_TOKEN (at least 32 characters), sent as
+  // "Authorization: Bearer <token>". Attempts are rate limited.
+  const isAdmin = (req: Request) => {
+    const token = process.env.LILY_ADMIN_TOKEN;
+    const sent = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    return !!token && token.length >= 32 && !!sent && safeEqual(sent, token);
+  };
+  const admin = rateLimit("admin", 20, 15 * 60 * 1000);
+  const lilyId = (raw: string) => (/^\d{1,9}$/.test(raw) ? Number(raw) : null);
+
+  app.get("/api/admin/lilies", admin, async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ success: false, error: "Not allowed" });
+    try {
+      const lilies = await lilyStore().all(req.query.status === "pending", 500);
+      return res.json({ success: true, lilies });
+    } catch (error) {
+      console.error("Lily admin list error:", error);
+      return res.status(500).json({ success: false, error: "Couldn't load lilies" });
+    }
+  });
+
+  app.post("/api/admin/lilies/:id/approve", admin, async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ success: false, error: "Not allowed" });
+    const id = lilyId(req.params.id);
+    if (id === null) return res.status(400).json({ success: false, error: "Bad id" });
+    try {
+      const ok = await lilyStore().approve(id);
+      return res.status(ok ? 200 : 404).json({ success: ok });
+    } catch (error) {
+      console.error("Lily approve error:", error);
+      return res.status(500).json({ success: false, error: "Couldn't approve the lily" });
+    }
+  });
+
+  app.delete("/api/admin/lilies/:id", admin, async (req, res) => {
+    if (!isAdmin(req)) return res.status(401).json({ success: false, error: "Not allowed" });
+    const id = lilyId(req.params.id);
+    if (id === null) return res.status(400).json({ success: false, error: "Bad id" });
+    try {
+      const ok = await lilyStore().remove(id);
+      return res.status(ok ? 200 : 404).json({ success: ok });
+    } catch (error) {
+      console.error("Lily remove error:", error);
+      return res.status(500).json({ success: false, error: "Couldn't remove the lily" });
+    }
+  });
+
+  // Anything else under /api is a plain 404, not the page.
+  app.all("/api/*", (_req, res) => res.status(404).json({ success: false, error: "Not found" }));
 
   // Only create HTTP server if not in Vercel serverless environment
   if (process.env.VERCEL) {
