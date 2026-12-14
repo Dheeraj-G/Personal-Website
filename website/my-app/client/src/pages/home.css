@@ -363,3 +363,26 @@ html:has(.blossom-page) {
 }
 .blossom-credit a:hover,
 .blossom-credit a:focus-visible { color: #F9C4D4; }
+
+/* Music toggle, pinned to the bottom-right corner. */
+.pond-sound {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font: 500 13px/1 'Inter', system-ui, sans-serif;
+  color: var(--cream-dim);
+  background: rgba(7, 9, 7, .82);
+  border: 1px solid var(--sage);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.pond-sound span:first-child { font-size: 15px; color: var(--cream); }
+.pond-sound:hover,
+.pond-sound:focus-visible { color: var(--cream); border-color: var(--sage-l); }
+.pond-sound[aria-pressed='false'] span:first-child { color: var(--sage-text); }
+@media (max-width: 600px) { .pond-sound-label { display: none; } }

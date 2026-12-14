@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { startBlossom } from '@/lib/blossom';
 import { startBridge, type BridgeControl, type LilyNote, type PondHover } from '@/lib/bridge';
 import { LilyDialog, LilyTip } from './LilyNotes';
+import { BackgroundMusic } from './BackgroundMusic';
 import './home.css';
 
 const links = [
@@ -207,6 +208,7 @@ export default function Home() {
       </main>
 
       {tip && <LilyTip hover={tip.hover} x={tip.x} y={tip.y} ownLily={!!mine} />}
+      <BackgroundMusic />
       {dialogOpen && (
         <LilyDialog
           mine={mine}
